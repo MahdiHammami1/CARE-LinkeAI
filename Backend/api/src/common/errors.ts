@@ -30,7 +30,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus()
       const body = exception.getResponse() as string | { code?: string; message?: string | string[] }
-      const message = typeof body === 'string' ? body : Array.isArray(body.message) ? body.message.join('; ') : (body.message ?? exception.message)
+      const raw = typeof body === 'string' ? body : Array.isArray(body.message) ? body.message.join('; ') : (body.message ?? exception.message)
+      const message = status === 429 ? 'Too many requests, please try again in a moment' : raw
       const code = (typeof body === 'object' && body.code) || CODE_BY_STATUS[status] || 'ERROR'
       return res.status(status).json({ success: false, error: { code, message } })
     }

@@ -1,11 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { LogIn, Shield, Stethoscope, User } from 'lucide-react'
+import { LogIn } from 'lucide-react'
 import { useI18n } from '../../context/I18n'
 import { useAuth } from '../../context/Auth'
 import { Field, PageHeader, Spinner } from '../../components/ui'
-import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../../lib/backend/seed'
-import { backend } from '../../lib/backend'
 import { homeFor } from '../../lib/routes'
 
 export default function Login() {
@@ -61,36 +59,6 @@ export default function Login() {
             </Link>
           </p>
         </form>
-
-        {(backend.mode === 'demo' || import.meta.env.VITE_DEMO_ACCOUNTS === 'true') && (
-          <section aria-labelledby="demo-title" className="rounded-3xl border-2 border-dashed border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-900/10">
-            <h2 id="demo-title" className="font-bold text-amber-900 dark:text-amber-200">
-              {t('auth.demo_accounts')}
-            </h2>
-            <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">{t('auth.demo_hint', { pw: DEMO_PASSWORD })}</p>
-            <ul className="space-y-2">
-              {DEMO_ACCOUNTS.map((a) => {
-                const I = a.role === 'admin' ? Shield : a.role === 'nurse' ? Stethoscope : User
-                return (
-                  <li key={a.email}>
-                    <button onClick={() => doLogin(a.email, DEMO_PASSWORD, a.email)} disabled={!!busy} className="flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-start shadow-sm hover:ring-2 hover:ring-brand-500 dark:bg-navy-800">
-                      <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-200">
-                        {busy === a.email ? <Spinner /> : <I className="h-5 w-5" aria-hidden />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-semibold">{a.name}</span>
-                        <span className="block truncate text-xs text-slate-500">
-                          {t(`role.${a.role}`)} · {a.note}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-            <p className="mt-3 text-xs text-amber-800 dark:text-amber-300">{t('auth.demo_tabs')}</p>
-          </section>
-        )}
       </div>
     </main>
   )

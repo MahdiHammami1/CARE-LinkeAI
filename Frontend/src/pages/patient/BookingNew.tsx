@@ -62,16 +62,37 @@ export default function BookingNew() {
   if (n.nurse.verification_status !== 'verified') return <ErrorState message={t('book.nurse_not_verified')} />
 
   const steps = [t('book.step_service'), t('book.step_needs'), t('book.step_where'), t('book.step_a11y'), t('book.step_price')]
-  const validate = (s: number) => {
+  const stepOfError: Record<string, number> = { service: 0, description: 1, files: 1, address: 2, when: 2, price: 4 }
+  // validates one or several steps at once; errors of all given steps are kept together
+  const validate = (only: number | number[]) => {
+    const list = Array.isArray(only) ? only : [only]
     const e: Record<string, string> = {}
+    for (const s of list) check(s, e)
+    setErrors(e)
+    return !Object.keys(e).length
+  }
+  const check = (s: number, e: Record<string, string>) => {
     if (s === 0 && !serviceIds.length) e.service = t('val.required')
     if (s === 1 && description.trim().length < 10) e.description = t('val.description')
     if (s === 1 && needsPrescription && files.length === 0) e.files = t('book.prescription_needed')
     if (s === 2 && address.trim().length < 5) e.address = t('val.address')
     if (s === 2 && !immediate && new Date(when).getTime() < Date.now()) e.when = t('val.future')
     if (s === 4 && est && (price < est.min || price > est.max)) e.price = t('book.price_range', { min: est.min, max: est.max })
+  }
+  // the send button sits at the bottom of a long form: when something is missing, bring the first error into view
+  const submit = () => {
+    const e: Record<string, string> = {}
+    for (const s of [0, 1, 2, 4]) check(s, e)
     setErrors(e)
-    return !Object.keys(e).length
+    const keys = Object.keys(e)
+    if (!keys.length) return send()
+    if (stepByStep) setStep(Math.min(...keys.map((k) => stepOfError[k] ?? 0)))
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>('[data-booking-form] [role=alert], [data-booking-form] [aria-invalid=true]')
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const box = el?.closest('label') ?? el?.closest('section')
+      box?.querySelector<HTMLElement>('input, textarea, select, button')?.focus({ preventScroll: true })
+    })
   }
   const next = () => {
     if (!validate(step)) return
@@ -114,7 +135,7 @@ export default function BookingNew() {
           ))}
         </ol>
       )}
-      <div className="space-y-4 px-4">
+      <div className="space-y-4 px-4" data-booking-form>
         {stepByStep && <p className="rounded-2xl bg-brand-50 p-3 text-sm font-medium text-brand-900 dark:bg-brand-900/30 dark:text-brand-100">{t('book.step_x', { n: step + 1, total: steps.length })} — {steps[step]}. {t(`book.help_${step}`)}</p>}
 
         {show(0) && (
@@ -262,11 +283,16 @@ export default function BookingNew() {
           {stepByStep && step < 4 ? (
             <button className="btn btn-primary flex-1 py-3.5" onClick={next}>{t('common.next')}</button>
           ) : (
-            <button className="btn btn-primary flex-1 py-4 text-base" onClick={() => { if ([0, 1, 2].every((s) => validate(s))) send() }} disabled={busy}>
+            <button className="btn btn-primary flex-1 py-4 text-base" onClick={submit} disabled={busy}>
               {busy ? <Spinner /> : <Send className="h-5 w-5 rtl:-scale-x-100" aria-hidden />} {t('book.send', { price: formatTND(price, lang) })}
             </button>
           )}
         </div>
+        {Object.keys(errors).length > 0 && (
+          <ul className="-mt-3 space-y-1 pb-6 text-sm font-medium text-rose-600">
+            {Object.values(errors).map((m) => <li key={m}>• {m}</li>)}
+          </ul>
+        )}
       </div>
     </div>
   )

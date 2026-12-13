@@ -14,6 +14,7 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: T
   const ref = useRef(fetcher)
   ref.current = fetcher
   const seq = useRef(0)
+  const hasData = useRef(false)
   const run = useCallback(async (silent = false) => {
     const n = ++seq.current
     if (!silent) setLoading(true)
@@ -21,10 +22,12 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: T
       const d = await ref.current()
       if (n === seq.current) {
         setData(d)
+        hasData.current = true
         setError(null)
       }
     } catch (e) {
-      if (n === seq.current) setError((e as Error).message)
+      // a failed background refresh (e.g. a brief rate limit) keeps the data already on screen
+      if (n === seq.current && !(silent && hasData.current)) setError((e as Error).message)
     } finally {
       if (n === seq.current) setLoading(false)
     }

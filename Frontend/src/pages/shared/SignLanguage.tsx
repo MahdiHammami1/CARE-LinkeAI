@@ -17,10 +17,21 @@ export default function SignLanguage({ role }: { role: 'patient' | 'nurse' }) {
   const [params] = useSearchParams()
   const [mode, setMode] = useState<Mode>((params.get('mode') as Mode) || (role === 'nurse' ? 'speech' : 'sign'))
   const conversation = params.get('conversation')
+  const [signKind, setSignKind] = useState<'word' | 'phrase'>('phrase')
   const { data, loading, error } = useLive(async () => ({ vocab: await getVocabulary(), settings: await getSettings() }), [], ['sign_language_vocabulary', 'app_settings'])
   const [health, setHealth] = useState<{ ok: boolean; model_version?: string; speech_model?: boolean } | null>(null)
   useEffect(() => {
-    aiHealth().then(setHealth)
+    // re-check while the page is open, so it switches out of demo mode as soon as the AI service comes back (and vice versa)
+    let alive = true
+    const check = () => aiHealth().then((h) => alive && setHealth(h))
+    check()
+    const i = setInterval(check, 15000)
+    window.addEventListener('focus', check)
+    return () => {
+      alive = false
+      clearInterval(i)
+      window.removeEventListener('focus', check)
+    }
   }, [])
 
   return (
@@ -40,7 +51,17 @@ export default function SignLanguage({ role }: { role: 'patient' | 'nurse' }) {
         </div>
         {loading && !data && <Loading />}
         {error && <ErrorState message={error} />}
-        {data && mode === 'sign' && <SignToText vocab={data.vocab} threshold={data.settings.ai_confidence_threshold} conversation={conversation} role={role} live={!!health?.ok} />}
+        {data && mode === 'sign' && (
+          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-200/70 p-1 dark:bg-white/5" role="radiogroup" aria-label={t('sign.mode_sign')}>
+            {(['word', 'phrase'] as const).map((k) => (
+              <button key={k} role="radio" aria-checked={signKind === k} onClick={() => setSignKind(k)} className={`min-h-10 rounded-xl text-sm font-semibold ${signKind === k ? 'bg-white text-brand-700 shadow-sm dark:bg-navy-800 dark:text-brand-200' : 'text-slate-600 dark:text-slate-300'}`}>
+                {t(`sign.kind_${k}`)}
+              </button>
+            ))}
+          </div>
+        )}
+        {data && mode === 'sign' && signKind === 'word' && <SignToText vocab={data.vocab} threshold={data.settings.ai_confidence_threshold} conversation={conversation} role={role} live={!!health?.ok} />}
+        {data && mode === 'sign' && signKind === 'phrase' && <SignToPhrase threshold={data.settings.ai_confidence_threshold} conversation={conversation} role={role} live={!!health?.ok} />}
         {data && mode === 'speech' && <SpeechToSign vocab={data.vocab} live={!!health?.ok} serverStt={!!health?.ok && !!health?.speech_model} conversation={conversation} role={role} />}
         {data && mode === 'dict' && <Dictionary vocab={data.vocab} />}
         <p className="flex gap-2 rounded-2xl bg-slate-200/60 p-3 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300"><Info className="h-4 w-4 shrink-0" aria-hidden /> {t('sign.disclaimer')}</p>
@@ -230,6 +251,220 @@ function SignToText({ vocab, threshold, conversation, role, live }: { vocab: Sig
               <button className="btn btn-ghost w-full" onClick={reset}><RotateCcw className="h-4 w-4" aria-hidden /> {t('sign.new')}</button>
             </>
           )}
+        </section>
+      )}
+    </div>
+  )
+}
+
+// ---------- Sentence mode ----------
+// The TunSL model recognises one isolated sign per clip (it averages every frame of the video).
+// To build a sentence, the recording is cut into fixed segments (one sign each), every segment is
+// analysed on its own and the recognised words are joined in order. The result is always reviewed
+// and confirmed by the user before it can be sent.
+const SEGMENT_MS = 2000
+const MAX_SEGMENTS = 12
+
+type Segment = { n: number; status: 'pending' | 'done' | 'error'; pred: SignPrediction | null; pick: string | null; removed: boolean }
+
+function composeSentence(words: string[]) {
+  // vocabulary labels start with a capital letter: only the first word of the sentence keeps it
+  const s = words.map((w, i) => (i ? w.charAt(0).toLowerCase() + w.slice(1) : w)).join(' ').replace(/\s+/g, ' ').trim()
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?؟]$/.test(s) ? '' : '.') : ''
+}
+
+function SignToPhrase({ threshold, conversation, role, live }: { threshold: number; conversation: string | null; role: string; live: boolean }) {
+  const { t, lang } = useI18n()
+  const { userId } = useAuth()
+  const toast = useToast()
+  const videoEl = useRef<HTMLVideoElement>(null)
+  const [stream, setStream] = useState<MediaStream | null>(null)
+  const [running, setRunning] = useState(false)
+  const [segments, setSegments] = useState<Segment[]>([])
+  const [tick, setTick] = useState(0) // progress inside the current segment (0..1), drives the rhythm bar
+  const [text, setText] = useState('')
+  const [edited, setEdited] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const stopRef = useRef(false)
+  const recRef = useRef<MediaRecorder | null>(null)
+
+  useEffect(() => () => stream?.getTracks().forEach((tr) => tr.stop()), [stream])
+  useEffect(() => {
+    if (videoEl.current && stream) videoEl.current.srcObject = stream
+  }, [stream])
+  useEffect(() => () => {
+    stopRef.current = true
+    if (recRef.current?.state === 'recording') recRef.current.stop()
+  }, [])
+
+  const startCamera = async () => {
+    try {
+      setStream(await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false }))
+    } catch {
+      toast('error', t('sign.camera_denied'))
+    }
+  }
+  const stopCamera = () => {
+    stopRef.current = true
+    stream?.getTracks().forEach((tr) => tr.stop())
+    setStream(null)
+  }
+
+  const update = (n: number, patch: Partial<Segment>) => setSegments((all) => all.map((s) => (s.n === n ? { ...s, ...patch } : s)))
+
+  const analyze = async (n: number, blob: Blob) => {
+    try {
+      const p = await predictSign(blob, lang)
+      update(n, { status: 'done', pred: p && p.expression_key ? p : null })
+      if (p?.expression_key) logAi(userId!, 'sign_to_text', false, p.confidence, p.confidence >= threshold)
+    } catch {
+      update(n, { status: 'error', pred: null })
+    }
+  }
+
+  // each segment gets its own MediaRecorder so every clip is a complete, standalone video file
+  const recordSegment = (n: number) => {
+    if (!stream || stopRef.current || n > MAX_SEGMENTS) return finish()
+    const rec = new MediaRecorder(stream)
+    recRef.current = rec
+    const chunks: Blob[] = []
+    const started = Date.now()
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data)
+    rec.onstop = () => {
+      clearInterval(timer)
+      // a very short final segment (stopped right after it began) carries no full sign
+      if (Date.now() - started > SEGMENT_MS * 0.4) {
+        setSegments((all) => [...all, { n, status: 'pending', pred: null, pick: null, removed: false }])
+        void analyze(n, new Blob(chunks, { type: 'video/webm' }))
+      }
+      recordSegment(n + 1)
+    }
+    const timer = setInterval(() => setTick(Math.min(1, (Date.now() - started) / SEGMENT_MS)), 100)
+    rec.start()
+    setTimeout(() => rec.state === 'recording' && rec.stop(), SEGMENT_MS)
+  }
+  const start = () => {
+    reset()
+    stopRef.current = false
+    setRunning(true)
+    recordSegment(1)
+  }
+  const stop = () => {
+    stopRef.current = true
+    if (recRef.current?.state === 'recording') recRef.current.stop()
+  }
+  const finish = () => {
+    setRunning(false)
+    setTick(0)
+    recRef.current = null
+  }
+  const reset = () => {
+    setSegments([])
+    setText('')
+    setEdited(false)
+    setConfirmed(false)
+  }
+
+  // words kept for the sentence: confident predictions, or a choice made by the user for an uncertain one;
+  // the same sign held across two segments is counted once
+  const words: string[] = []
+  let lastKey: string | null = null
+  for (const s of segments) {
+    if (s.removed || s.status !== 'done' || !s.pred) continue
+    const key = s.pick ?? (s.pred.confidence >= threshold ? s.pred.expression_key : null)
+    if (!key || key === lastKey) continue
+    lastKey = key
+    words.push(key === s.pred.expression_key ? s.pred.text : (s.pred.alternatives.find((a) => a.key === key)?.text ?? key))
+  }
+  const proposal = composeSentence(words)
+  const pending = segments.some((s) => s.status === 'pending')
+  useEffect(() => {
+    if (!edited) setText(proposal)
+  }, [proposal]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!live) return <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-100">{t('sign.phrase_needs_model')}</p>
+
+  return (
+    <div className="space-y-4">
+      <div className="card overflow-hidden">
+        <div className="relative grid aspect-[4/3] place-items-center bg-navy-900 text-white">
+          {stream ? <video ref={videoEl} autoPlay muted playsInline className="h-full w-full -scale-x-100 object-cover" aria-label={t('sign.camera_preview')} /> : (
+            <div className="p-6 text-center"><Camera className="mx-auto h-12 w-12 text-slate-400" aria-hidden /><p className="mt-2 text-sm text-slate-300">{t('sign.camera_hint')}</p></div>
+          )}
+          {running && (
+            <>
+              <span className="absolute start-3 top-3 flex items-center gap-2 rounded-full bg-rose-600 px-3 py-1 text-sm font-bold" aria-live="polite">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" /> {t('sign.phrase_sign_n', { n: segments.length + 1 })}
+              </span>
+              <div className="absolute inset-x-0 bottom-0 h-2 bg-white/20"><div className="h-full bg-brand-500 transition-[width] duration-100" style={{ width: `${tick * 100}%` }} /></div>
+            </>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 p-3">
+          {stream ? (
+            <>
+              <button className="btn btn-outline" onClick={stopCamera} disabled={running}><CameraOff className="h-5 w-5" aria-hidden /> {t('sign.camera_off')}</button>
+              {running
+                ? <button className="btn btn-secondary" onClick={stop}><CircleStop className="h-5 w-5" aria-hidden /> {t('sign.phrase_stop')}</button>
+                : <button className="btn btn-primary" onClick={start}><Hand className="h-5 w-5" aria-hidden /> {t('sign.phrase_start')}</button>}
+            </>
+          ) : (
+            <button className="btn btn-primary col-span-2 py-3.5" onClick={startCamera}><Camera className="h-5 w-5" aria-hidden /> {t('sign.camera_on')}</button>
+          )}
+        </div>
+        <p className="px-4 text-xs text-slate-600 dark:text-slate-300">{t('sign.phrase_help')}</p>
+        <p className="px-4 pb-3 pt-1 text-xs text-slate-500">{t('sign.privacy')}</p>
+      </div>
+
+      {segments.length > 0 && (
+        <section className="card space-y-3 p-5" aria-live="polite">
+          <h3 className="font-bold">{t('sign.phrase_words')}</h3>
+          <ol className="flex flex-wrap gap-2">
+            {segments.map((s) => {
+              const sure = s.pred && s.pred.confidence >= threshold
+              return (
+                <li key={s.n} className={`rounded-2xl border p-2 text-sm ${s.removed ? 'opacity-40 line-through' : ''} ${sure || s.pick ? 'border-brand-300 bg-brand-50 dark:bg-brand-900/30' : 'border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-white/5'}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">{s.n}.</span>
+                    {s.status === 'pending' ? <Spinner className="h-4 w-4" /> : s.pred ? (
+                      <span className="font-semibold">{s.pick ? (s.pick === s.pred.expression_key ? s.pred.text : s.pred.alternatives.find((a) => a.key === s.pick)?.text) : s.pred.text} <span className="text-xs font-normal text-slate-500">{Math.round(s.pred.confidence * 100)}%</span></span>
+                    ) : <span className="text-slate-500">{s.status === 'error' ? '⚠' : t('sign.phrase_none')}</span>}
+                    {s.status === 'done' && s.pred && (
+                      <button className="text-slate-400 hover:text-rose-600" aria-label={t('sign.remove_word')} onClick={() => update(s.n, { removed: !s.removed })}>×</button>
+                    )}
+                  </div>
+                  {s.status === 'done' && s.pred && !sure && !s.pick && !s.removed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="text-xs text-slate-500">{t('sign.phrase_uncertain')}</span>
+                      {[{ key: s.pred.expression_key!, text: s.pred.text }, ...s.pred.alternatives].map((a) => (
+                        <button key={a.key} className="rounded-full bg-white px-2 py-0.5 text-xs font-medium shadow-sm hover:ring-2 hover:ring-brand-500 dark:bg-navy-800" onClick={() => update(s.n, { pick: a.key })}>{a.text}</button>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      )}
+
+      {!running && segments.length > 0 && !pending && (
+        <section className="card space-y-4 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold">{t('sign.phrase_result')}</h3>
+            <span className="badge bg-brand-100 text-brand-800">{t('sign.threshold', { n: Math.round(threshold * 100) })}</span>
+          </div>
+          {!proposal && !edited ? <p role="alert" className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-900 dark:bg-rose-900/20 dark:text-rose-100">{t('sign.phrase_empty')}</p> : null}
+          <Field label={t('sign.review_correct')}>
+            <textarea className="input min-h-20 text-lg font-bold" value={text} onChange={(e) => { setText(e.target.value); setEdited(true); setConfirmed(false) }} />
+          </Field>
+          <p className="text-xs text-slate-500">{t('sign.phrase_note')}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button className="btn btn-outline" onClick={() => speak(text, lang)} disabled={!text.trim()}><Volume2 className="h-5 w-5" aria-hidden /> {t('sign.speak')}</button>
+            <button className={`btn ${confirmed ? 'btn-secondary' : 'btn-outline'}`} aria-pressed={confirmed} onClick={() => setConfirmed(true)} disabled={!text.trim()}><Check className="h-5 w-5" aria-hidden /> {confirmed ? t('sign.confirmed') : t('sign.confirm')}</button>
+          </div>
+          {confirmed && <SendResult text={text} conversation={conversation} role={role} kind="sign" />}
+          <button className="btn btn-ghost w-full" onClick={reset}><RotateCcw className="h-4 w-4" aria-hidden /> {t('sign.new_phrase')}</button>
         </section>
       )}
     </div>
