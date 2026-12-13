@@ -1,0 +1,9 @@
+{
+ "random_split_accuracy": 0.8579,
+ "unseen_session_accuracy": 0.1764,
+ "unseen_session_accuracy_known_signs": 0.2054,
+ "unseen_session_macro_f1": 0.1579,
+ "images": 3866,
+ "sessions": 7,
+ "features": "v2"
+}

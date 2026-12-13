@@ -1,0 +1,174 @@
+@import 'tailwindcss';
+@import 'leaflet/dist/leaflet.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-300: #5eead4;
+  --color-brand-400: #2dd4bf;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+  --color-navy-700: #1e2a44;
+  --color-navy-800: #15203a;
+  --color-navy-900: #0b1324;
+  --color-navy-950: #070d1a;
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Noto Sans Arabic', 'Tahoma', sans-serif;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+body {
+  @apply bg-slate-100 text-navy-900 antialiased dark:bg-navy-950 dark:text-slate-100;
+}
+:focus-visible {
+  outline: 3px solid var(--color-brand-500);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ---------- Accessibility modes (applied on <html>) ---------- */
+html.hc body {
+  background: #000 !important;
+  color: #fff !important;
+}
+html.hc .card,
+html.hc .surface {
+  background: #000 !important;
+  border: 2px solid #fff !important;
+  color: #fff !important;
+}
+html.hc .text-slate-500,
+html.hc .text-slate-400,
+html.hc .text-slate-600 {
+  color: #fff !important;
+}
+html.hc .btn-primary {
+  background: #ffff00 !important;
+  color: #000 !important;
+}
+html.hc a {
+  text-decoration: underline;
+}
+
+html.big-targets button,
+html.big-targets a,
+html.big-targets input,
+html.big-targets select,
+html.big-targets textarea {
+  min-height: 56px;
+}
+html.big-targets .btn {
+  padding-block: 1rem;
+  font-size: 1.1rem;
+}
+
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+html.simplified .advanced {
+  display: none !important;
+}
+
+/* ---------- Components ---------- */
+.card {
+  @apply rounded-3xl bg-white shadow-sm ring-1 ring-slate-200/70 dark:bg-navy-800 dark:ring-white/5;
+}
+.surface {
+  @apply bg-white dark:bg-navy-900;
+}
+.btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+}
+.btn-primary {
+  @apply bg-brand-600 text-white shadow-sm shadow-brand-600/30 hover:bg-brand-700;
+}
+.btn-secondary {
+  @apply bg-brand-50 text-brand-800 hover:bg-brand-100 dark:bg-brand-900/40 dark:text-brand-200;
+}
+.btn-ghost {
+  @apply bg-transparent text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/5;
+}
+.btn-outline {
+  @apply border border-slate-300 bg-white text-navy-900 hover:bg-slate-50 dark:border-white/10 dark:bg-navy-800 dark:text-slate-100;
+}
+.btn-danger {
+  @apply bg-rose-600 text-white hover:bg-rose-700;
+}
+.input {
+  @apply min-h-11 w-full rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-base text-navy-900 placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 focus:outline-none dark:border-white/10 dark:bg-navy-900 dark:text-slate-100;
+}
+.label {
+  @apply mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-300;
+}
+.chip {
+  @apply inline-flex min-h-9 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition dark:border-white/10 dark:bg-navy-800 dark:text-slate-200;
+}
+.chip[aria-pressed='true'] {
+  @apply border-brand-600 bg-brand-600 text-white;
+}
+.badge {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
+}
+
+.leaflet-container {
+  font-family: inherit;
+  z-index: 0;
+}
+.dark .leaflet-tile {
+  filter: brightness(0.75) invert(1) contrast(0.9) hue-rotate(200deg) saturate(0.3) brightness(0.8);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-pop {
+  animation: pop-in 0.25s ease-out;
+}
+@keyframes flash-border {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: inset 0 0 0 6px var(--color-brand-500);
+  }
+}
+.visual-flash {
+  animation: flash-border 0.6s ease-in-out 3;
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}

@@ -1,0 +1,4 @@
+Reference photos of Tunisian Sign Language signs.
+Source: Chakroun, Wassim; Jerbi, Rihab (2023), "(First ever) Tunisian Sign Language Dataset",
+Mendeley Data, V1, doi: 10.17632/fbjjgzgv7f.1. License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Changes: one image selected per sign, resized to 480 px wide.

@@ -1,0 +1,22 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies / builds
+node_modules/
+dist/
+coverage/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Generated TunSL artefacts (images regenerable from the notebooks)
+TunSL_detection-main/outputs/augmented_images/
+TunSL_detection-main/outputs/landmark_images/
+TunSL_detection-main/kaggle/
+
+# Editor
+.vscode/
